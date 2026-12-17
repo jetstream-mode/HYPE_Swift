@@ -18,7 +18,7 @@ public final class HYPEUIView: UIView {
 
     private let metalView: MTKView
     private let renderer = HRenderer()
-    private let graphics = HGraphics()
+    private lazy var captureRenderer = HRenderer()
     private var trackedTouch: UITouch?
     private var frameRateStart: CFTimeInterval = 0
     private var framesSinceStart = 0
@@ -82,6 +82,7 @@ public final class HYPEUIView: UIView {
         trackedTouch = touch
         sketch.isTouching = true
         updateTouch()
+        if sketch.frameCount > 0 { sketch.touchBegan() }
     }
 
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -99,6 +100,7 @@ public final class HYPEUIView: UIView {
     private func updateTouch() {
         guard let trackedTouch, bounds.width > 0, bounds.height > 0 else { return }
         let fit = StageFit(stage: sketch.stageSize ?? bounds.size, view: bounds.size)
+        sketch.hasBeenTouched = true
         sketch.touchLocation = fit.stagePoint(fromView: trackedTouch.location(in: self))
     }
 
@@ -107,6 +109,7 @@ public final class HYPEUIView: UIView {
         updateTouch()
         trackedTouch = nil
         sketch.isTouching = false
+        if sketch.frameCount > 0 { sketch.touchEnded() }
     }
 }
 
@@ -116,8 +119,12 @@ extension HYPEUIView: MTKViewDelegate {
     public func draw(in view: MTKView) {
         guard bounds.width > 0, bounds.height > 0 else { return }
         measureFrameRate()
-        sketch.advance(in: graphics, viewSize: bounds.size)
+        sketch.advance(viewSize: bounds.size)
+        if !sketch.g.captureHandlers.isEmpty,
+           let image = captureRenderer.image(of: sketch.g, size: CGSize(width: Int(sketch.width), height: Int(sketch.height))) {
+            sketch.g.captureHandlers.forEach { $0(image) }
+        }
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable else { return }
-        _ = renderer.render(graphics, to: pass, size: view.drawableSize, present: drawable)
+        _ = renderer.render(sketch.g, to: pass, size: view.drawableSize, present: drawable)
     }
 }

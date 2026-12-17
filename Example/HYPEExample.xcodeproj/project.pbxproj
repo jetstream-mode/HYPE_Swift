@@ -24,25 +24,17 @@
 /* Begin PBXFileReference section */
 		19D76F07F9E63089C5D66F41 /* HYPE_Swift */ = {isa = PBXFileReference; lastKnownFileType = folder; name = HYPE_Swift; path = ..; sourceTree = SOURCE_ROOT; };
 		71BF28737D02D462D657306D /* HYPEExampleTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HYPEExampleTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		D9C23E07B805054E61805CE4 /* HYPEExample.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = HYPEExample.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D9C23E07B805054E61805CE4 /* HYPEExample.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HYPEExample.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		40EBB8D23B5E46FF38CBF6F7 /* HYPEExample */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			explicitFileTypes = {
-			};
-			explicitFolders = (
-			);
 			path = HYPEExample;
 			sourceTree = "<group>";
 		};
 		9AF7CB11A7FAF3540F8F4669 /* HYPEExampleTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			explicitFileTypes = {
-			};
-			explicitFolders = (
-			);
 			path = HYPEExampleTests;
 			sourceTree = "<group>";
 		};
@@ -251,6 +243,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = HYPE;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -338,6 +331,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = HYPE;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

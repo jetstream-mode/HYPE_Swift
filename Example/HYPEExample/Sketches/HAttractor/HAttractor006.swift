@@ -17,13 +17,13 @@ final class HAttractor006: ExampleSketch {
         }
     }
 
-    override func draw(in g: HGraphics) {
+    override func draw() {
         g.background(backgroundColor)
         g.lights()
         attractor.run()
 
-        rotateStage(g, degrees: Float(frameCount - 1) * 0.4)
+        rotateStage(degrees: Float(frameCount - 1) * 0.4)
         boxes.forEach { $0.draw(in: g) }
-        drawAxes(in: g)
+        drawAxes()
     }
 }

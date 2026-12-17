@@ -17,11 +17,11 @@ final class HAttractor003: ExampleSketch {
         }
     }
 
-    override func draw(in g: HGraphics) {
+    override func draw() {
         g.background(backgroundColor)
         attractor.forces[0].position = touchLocation
         attractor.run()
         rects.forEach { $0.draw(in: g) }
-        drawGuides(in: g)
+        drawGuides()
     }
 }

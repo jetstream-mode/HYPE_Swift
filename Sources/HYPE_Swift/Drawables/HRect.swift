@@ -21,6 +21,12 @@ public final class HRect: HDrawable {
 
     public var cornerRadii: CornerRadii
 
+    /// The radius of all corners at once. Reads the top left one.
+    public var cornerRadius: Float {
+        get { cornerRadii.topLeft }
+        set { cornerRadii = CornerRadii(newValue) }
+    }
+
     public init(width: Float = 100, height: Float = 100, cornerRadius: Float = 0) {
         cornerRadii = CornerRadii(cornerRadius)
         super.init(width: width, height: height)
@@ -29,6 +35,13 @@ public final class HRect: HDrawable {
     /// Creates a square.
     public convenience init(size: Float, cornerRadius: Float = 0) {
         self.init(width: size, height: size, cornerRadius: cornerRadius)
+    }
+
+    public override func copy() -> HRect {
+        let copy = HRect()
+        copy.copyProperties(from: self)
+        copy.cornerRadii = cornerRadii
+        return copy
     }
 
     public override func drawShape(in g: HGraphics, opacity: Float) {

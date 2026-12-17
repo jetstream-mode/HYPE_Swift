@@ -1,0 +1,9 @@
+# Changelog
+
+## Unreleased
+
+First release: a port of [HYPE_processing](https://github.com/hype/hype_processing) 2.1.0 to Swift, for iOS and iPadOS 17 and later.
+
+- All behaviors, layouts, colorists and drawables that the original examples use.
+- An example app with all 285 examples, each in SwiftUI and UIKit.
+- Not ported: `HDrawablePool`, `HFlowField` and `HMovable`.

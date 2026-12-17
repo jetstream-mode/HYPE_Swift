@@ -4,7 +4,7 @@ A Swift port of [HYPE_processing](https://github.com/hype/hype_processing), the 
 
 HYPE does the heavy lifting of motion and layout, so you can make a lot happen with little code. This package brings it to iOS and iPadOS, drawn with Metal, for use in UIKit and SwiftUI.
 
-The goal is a complete port. It starts with **HAttractor**; see [what is ported so far](#status).
+This is a port of HYPE 2.1.0, with all its classes that the examples use, and all 285 examples. See [what is in it](#whats-in-it).
 
 ## Requirements
 
@@ -34,7 +34,7 @@ targets: [
 
 ## Make a sketch
 
-A sketch is a subclass of `HSketch`. As in Processing, `setup()` runs once and `draw(in:)` runs 60 times a second.
+A sketch is a subclass of `HSketch`. As in Processing, `setup()` runs once and `draw()` runs 60 times a second. Draw on `g`, the surface of the sketch.
 
 In this one, an `HAttractor` pulls a grid of squares toward the center of the stage:
 
@@ -64,7 +64,7 @@ final class AttractorSketch: HSketch {
         }
     }
 
-    override func draw(in g: HGraphics) {
+    override func draw() {
         g.background(HColor(hex: 0x242424))
         attractor.run()
         rects.forEach { $0.draw(in: g) }
@@ -126,7 +126,7 @@ let attractor = HAttractor(forces: [
 **Follow a finger** by moving a force before each run:
 
 ```swift
-override func draw(in g: HGraphics) {
+override func draw() {
     g.background(.black)
     attractor.forces[0].position = touchLocation
     attractor.run()
@@ -145,7 +145,11 @@ Good to know:
 
 ## Example app
 
-Open `Example/HYPEExample.xcodeproj` and run it. It has all eight HAttractor examples from the original, each shown with either SwiftUI or UIKit. To run on a device, choose your team under **Signing & Capabilities**.
+Open `Example/HYPEExample.xcodeproj` and run it. It has all the examples of the original, grouped by class. Each runs in both SwiftUI and UIKit. Where the originals use the mouse or keyboard, use your finger. To run on a device, choose your team under **Signing & Capabilities**.
+
+The largest examples, such as `HNoiseLoop_016`, need a release build to reach 60 frames a second: choose **Product › Scheme › Edit Scheme… › Run › Release**.
+
+The code of an example is in `Example/HYPEExample/Sketches`, in the folder of its class.
 
 ## Coming from Processing
 
@@ -154,36 +158,66 @@ Class names are the same. Chained setters became Swift properties and initialize
 | HYPE_processing | HYPE Swift |
 | --- | --- |
 | `size(900, 900)` | `override var stageSize` |
-| `draw()` | `draw(in g: HGraphics)` |
+| `void draw()` | `override func draw()` |
+| `this.g` | `g` |
 | `new HRect(35).rounding(6)` | `HRect(size: 35, cornerRadius: 6)` |
 | `.fill(#ECECEC)` | `.fill = HColor(hex: 0xECECEC)` |
 | `.noStroke()`, `.noFill()` | `.stroke = nil`, `.fill = nil` |
 | `.anchorAt(H.CENTER)` | `.anchor = .center` |
 | `.loc(x, y)` | `.position = [x, y, 0]` |
 | `new HGridLayout().cols(24).spacing(36, 36)` | `HGridLayout(columns: 24, spacing: [36, 36, 0])` |
-| `layout.getNextPoint()` | `for point in layout.prefix(576)` |
+| `layout.getNextPoint()` | `layout.point(at: i)`, `layout.next()` or `for point in layout.prefix(576)` |
 | `new HAttractor(x, y, r)` | `HAttractor(forces: [HAttractionForce(x: x, y: y, radius: r)])` |
 | `.repelMode()` | `HAttractionForce(…, mode: .repel)` |
 | `attractor.getForce(0).loc(x, y)` | `attractor.forces[0].position = [x, y, 0]` |
 | `.debugMode(true)` | `.isDebugEnabled = true` |
 | `mouseX`, `mouseY` | `touchLocation.x`, `touchLocation.y` |
+| `mousePressed()` | `override func touchBegan()` |
 | `rotateY(radians(r))` | `g.rotateY(degrees: r)` |
+| `.size(50)`, `.scale(2)` | `.resize(to: 50)`, `.scale(by: 2)` |
+| `.fill(#FF3300, 128)` | `.fill = HColor(hex: 0xFF3300, alpha: 0.5)` |
+| `.visibility(false)` | `.isHidden = true` |
+| `.createCopy()` | `.copy()` |
+| `new HOscillator().range(0, 9).speed(1).freq(2).currentStep(i)` | `HOscillator(from: 0, to: 9, speed: 1, frequency: 2, step: i)` |
+| `oscillator.cur()` | `oscillator.value` |
+| `new HTween().start(a).end(b).ease(0.1)` | `HTween(from: a, to: b, ease: 0.1)` |
+| `.loopLength(1).frameRate(n)` | `loopLength: n / 60` |
+| `new HColorPool(#FFFFFF, #FF3300)` | `HColorPool(hex: 0xFFFFFF, 0xFF3300)` |
+| `colors.getColor()`, `colors.getColor(i)` | `colors.randomColor()`, `colors.color(seed: i)` |
+| `colors.fillOnly()` | `HColorPool(hex: …, parts: .fill)` |
+| `new HCanvas(P3D).autoClear(false).fade(5)` | `canvas.clearsEachFrame = false`, `canvas.fade = 5 / 255` |
+| `new HTimer().interval(2000)` | `HTimer(seconds: 2)` |
+| `timer.fired()` | `timer.hasFired` |
+| `loadImage("a.png")`, `new HShape("a.svg")` | `HBitmap(named: "a.png")`, `HShape(HSVG(named: "a")!)` |
+| `hint(DISABLE_DEPTH_TEST)` | `g.depthMode = .drawingOrder` |
+| `hint(ENABLE_DEPTH_SORT)` | `g.depthMode = .sorted` |
 
 A few things work differently:
 
-- There is no `H.init(this)` or `H.drawStage()`. Call `run()` on your behaviors and `draw(in:)` on your drawables, as HYPE 2.1 recommends.
-- Every frame starts out empty, also without a call to `background`.
-- An `HBox` is anchored at its center, and `.center` means just that.
+- There is no `H.init(this)` or `H.drawStage()`. Call `run()` on your behaviors and `draw(in: g)` on your drawables, as HYPE 2.1 recommends.
+- Every frame starts out empty, also without a call to `background`. To keep what you drew, put it on an `HCanvas` with `clearsEachFrame` off.
+- Colors, alpha and `fade` go from 0 to 1, and angles are in degrees.
+- Solid shapes such as `HBox` are anchored at their center, and `.center` means just that. An `HSphere` is as large as its radius says.
+- `HTimer` counts frames, so it keeps in step with the rest of the sketch.
+- `HScreenshot` saves to `Documents/output` in your app.
 
-## Status
+## What's in it
 
-| | Ported |
+| | |
 | --- | --- |
-| Behaviors | `HAttractor` |
-| Layouts | `HGridLayout` |
-| Drawables | `HRect`, `HBox` (without textures) |
+| Behaviors | `HAttractor`, `HColorLightness`, `HFollow`, `HMagneticField`, `HNoiseLoop`, `HOrbiter`, `HOrbiter3D`, `HOscillator`, `HParticles`, `HProximity`, `HRandomTrigger`, `HRotate`, `HSwarm`, `HTimer`, `HTween`, `HVelocity` |
+| Layouts | `HCircleLayout`, `HGridLayout`, `HHexLayout`, `HPackingLayout`, `HPolarLayout`, `HShapeLayout`, `HSphereLayout` |
+| Colors | `HColorField`, `HColorPool`, `HColorTransform`, `HGroupColorPool`, `HPixelColorist` |
+| Drawables | `HBox`, `HCanvas`, `HCylinder`, `HEllipse`, `HGroup`, `HIcosahedron`, `HImage`, `HPath`, `HRect`, `HShape`, `HSphere`, `HSprite`, `HText` |
+| Other | `HScreenshot` |
 
-Still to come for all drawables: children, hit testing and copying. After that, the rest of HYPE.
+Not ported: `HDrawablePool`, `HFlowField` and `HMovable`, which no example uses.
+
+The examples that look the same every time are compared with the pictures on hypeframework.io, frame by frame. See `OriginalComparisonTests` to do that yourself.
+
+## Changes
+
+See the [changelog](CHANGELOG.md).
 
 ## Credits
 

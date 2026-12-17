@@ -19,10 +19,10 @@ final class HAttractor005: ExampleSketch {
         }
     }
 
-    override func draw(in g: HGraphics) {
+    override func draw() {
         g.background(backgroundColor)
         attractor.run()
         rects.forEach { $0.draw(in: g) }
-        drawGuides(in: g)
+        drawGuides()
     }
 }

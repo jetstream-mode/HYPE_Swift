@@ -1,30 +1,40 @@
 import Metal
 import simd
 
-/// Turns what a sketch recorded in an ``HGraphics`` into Metal draw calls.
-@MainActor
+/// Turns what was recorded in an ``HGraphics`` into Metal draw calls.
 final class HRenderer {
-    nonisolated static let colorFormat = MTLPixelFormat.bgra8Unorm
-    nonisolated static let depthFormat = MTLPixelFormat.depth32Float
-    nonisolated static let sampleCount = 4
+    static let colorFormat = MTLPixelFormat.bgra8Unorm
+    static let depthFormat = MTLPixelFormat.depth32Float
+    static let sampleCount = 4
 
     /// The parts every renderer can share. Every device that runs iOS 17 has Metal,
-    /// so a failure here is a bug in the package.
-    struct Shared {
+    /// so a failure here is a bug in the package. Nothing in it changes after it
+    /// is made, and Metal allows using it from any thread.
+    struct Shared: @unchecked Sendable {
         let device: any MTLDevice
         let queue: any MTLCommandQueue
-        let depthState: any MTLDepthStencilState
+        let nearestDepth: any MTLDepthStencilState
+        let ignoredDepth: any MTLDepthStencilState
+        let sampler: any MTLSamplerState
         let pipelines: [HGraphics.Batch.Kind: any MTLRenderPipelineState]
+        /// For canvases that fade: alpha adds up there, like in Processing.
+        let fadingPipelines: [HGraphics.Batch.Kind: any MTLRenderPipelineState]
+        /// Lowers the alpha of a canvas and leaves its colors.
+        let fadePipeline: any MTLRenderPipelineState
     }
 
     static let shared: Shared = {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             fatalError("HYPE needs a device with Metal")
         }
+        let options = MTLCompileOptions()
+        options.preserveInvariance = true
         do {
-            let library = try device.makeLibrary(source: Shaders.source, options: nil)
+            let library = try device.makeLibrary(source: Shaders.source, options: options)
 
-            func pipeline(_ vertex: String, _ fragment: String) throws -> any MTLRenderPipelineState {
+            func pipeline(
+                _ vertex: String, _ fragment: String, adjust: (MTLRenderPipelineColorAttachmentDescriptor) -> Void = { _ in }
+            ) throws -> any MTLRenderPipelineState {
                 let descriptor = MTLRenderPipelineDescriptor()
                 descriptor.vertexFunction = library.makeFunction(name: vertex)
                 descriptor.fragmentFunction = library.makeFunction(name: fragment)
@@ -37,54 +47,77 @@ final class HRenderer {
                 color.sourceAlphaBlendFactor = .one
                 color.destinationRGBBlendFactor = .oneMinusSourceAlpha
                 color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                adjust(color)
                 return try device.makeRenderPipelineState(descriptor: descriptor)
             }
 
-            let depth = MTLDepthStencilDescriptor()
-            depth.depthCompareFunction = .lessEqual
-            depth.isDepthWriteEnabled = true
+            func shapePipelines(
+                adjust: (MTLRenderPipelineColorAttachmentDescriptor) -> Void = { _ in }
+            ) throws -> [HGraphics.Batch.Kind: any MTLRenderPipelineState] {
+                [
+                    .rect: try pipeline("rectVertex", "rectFragment", adjust: adjust),
+                    .mesh: try pipeline("meshVertex", "meshFragment", adjust: adjust),
+                    .line: try pipeline("lineVertex", "colorFragment", adjust: adjust),
+                    .join: try pipeline("joinVertex", "colorFragment", adjust: adjust)
+                ]
+            }
+
+            func depthState(_ function: MTLCompareFunction, writes: Bool) -> any MTLDepthStencilState {
+                let depth = MTLDepthStencilDescriptor()
+                depth.depthCompareFunction = function
+                depth.isDepthWriteEnabled = writes
+                return device.makeDepthStencilState(descriptor: depth)!
+            }
+
+            let sampler = MTLSamplerDescriptor()
+            sampler.minFilter = .linear
+            sampler.magFilter = .linear
+            sampler.mipFilter = .linear
 
             return Shared(
                 device: device,
                 queue: queue,
-                depthState: device.makeDepthStencilState(descriptor: depth)!,
-                pipelines: [
-                    .rect: try pipeline("rectVertex", "rectFragment"),
-                    .box: try pipeline("boxVertex", "colorFragment"),
-                    .line: try pipeline("lineVertex", "colorFragment")
-                ]
+                nearestDepth: depthState(.lessEqual, writes: true),
+                ignoredDepth: depthState(.always, writes: false),
+                sampler: device.makeSamplerState(descriptor: sampler)!,
+                pipelines: try shapePipelines(),
+                fadingPipelines: try shapePipelines { $0.destinationAlphaBlendFactor = .one },
+                fadePipeline: try pipeline("fadeVertex", "colorFragment") { color in
+                    color.alphaBlendOperation = .reverseSubtract
+                    color.destinationAlphaBlendFactor = .one
+                    color.writeMask = .alpha
+                }
             )
         } catch {
             fatalError("HYPE could not build its shaders: \(error)")
         }
     }()
 
-    private struct Uniforms {
+    private struct Uniforms: Equatable {
         var projection: simd_float4x4
         var viewport: SIMD4<Float>
     }
 
-    /// Instance data of one frame. A few of these take turns, so that the CPU
-    /// never writes to a buffer the GPU is still reading.
-    private struct FrameBuffers {
-        var buffers: [HGraphics.Batch.Kind: any MTLBuffer] = [:]
+    private enum Slot: Hashable {
+        case instances(HGraphics.Batch.Kind)
+        case looseVertices
     }
 
     private static let framesInFlight = 3
     private let available = DispatchSemaphore(value: framesInFlight)
-    private var frames = Array(repeating: FrameBuffers(), count: framesInFlight)
+    /// The data of one frame each. They take turns, so that the CPU never
+    /// writes to a buffer the GPU is still reading.
+    private var frames: [[Slot: any MTLBuffer]] = Array(repeating: [:], count: framesInFlight)
     private var frameIndex = 0
 
     /// Draws a recorded frame, with the stage centered in the target and scaled to fit.
+    /// It covers what was in the target before.
     func render(
         _ graphics: HGraphics,
         to pass: MTLRenderPassDescriptor,
         size: CGSize,
         present drawable: (any MTLDrawable)? = nil
     ) -> (any MTLCommandBuffer)? {
-        let shared = Self.shared
-        guard graphics.width > 0, graphics.height > 0, size.width > 0, size.height > 0 else { return nil }
-
         let background = graphics.backgroundColor.premultiplied()
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(
@@ -93,7 +126,20 @@ final class HRenderer {
         )
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.clearDepth = 1
+        return render(graphics, on: pass, size: size, fade: 0, present: drawable)
+    }
 
+    /// Draws a recorded frame on top of what the pass starts with, after making that
+    /// more see-through by `fade`.
+    func render(
+        _ graphics: HGraphics,
+        on pass: MTLRenderPassDescriptor,
+        size: CGSize,
+        fade: Float,
+        present drawable: (any MTLDrawable)? = nil
+    ) -> (any MTLCommandBuffer)? {
+        let shared = Self.shared
+        guard graphics.width > 0, graphics.height > 0, size.width > 0, size.height > 0 else { return nil }
         guard let commands = shared.queue.makeCommandBuffer(),
               let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
 
@@ -101,27 +147,70 @@ final class HRenderer {
         commands.addCompletedHandler { [available] _ in available.signal() }
         frameIndex = (frameIndex + 1) % Self.framesInFlight
 
-        var uniforms = Self.uniforms(for: graphics, size: size)
-        encoder.setDepthStencilState(shared.depthState)
-        encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
+        let pipelines = fade > 0 ? shared.fadingPipelines : shared.pipelines
+        if fade > 0 {
+            var amount = SIMD4<Float>(0, 0, 0, fade)
+            encoder.setRenderPipelineState(shared.fadePipeline)
+            encoder.setDepthStencilState(shared.ignoredDepth)
+            encoder.setVertexBytes(&amount, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
 
-        upload(graphics.rects, as: .rect)
-        upload(graphics.boxes, as: .box)
-        upload(graphics.lines, as: .line)
+        upload(graphics.rects, as: .instances(.rect))
+        upload(graphics.meshes, as: .instances(.mesh))
+        upload(graphics.lines, as: .instances(.line))
+        upload(graphics.joins, as: .instances(.join))
+        upload(graphics.looseVertices, as: .looseVertices)
 
+        encoder.setFragmentSamplerState(shared.sampler, index: 0)
+        var state: HGraphics.State?
+        var kind: HGraphics.Batch.Kind?
         for batch in graphics.batches {
-            guard let buffer = frames[frameIndex].buffers[batch.kind],
-                  let pipeline = shared.pipelines[batch.kind] else { continue }
-            let (stride, primitive, vertices): (Int, MTLPrimitiveType, Int) = switch batch.kind {
-            case .rect: (MemoryLayout<HGraphics.RectInstance>.stride, .triangleStrip, 4)
-            case .box: (MemoryLayout<HGraphics.BoxInstance>.stride, .triangle, 36)
-            case .line: (MemoryLayout<HGraphics.LineInstance>.stride, .triangleStrip, 4)
+            guard let buffer = frames[frameIndex][.instances(batch.kind)],
+                  let pipeline = pipelines[batch.kind] else { continue }
+            if batch.state != state {
+                if batch.state.testsDepth != state?.testsDepth {
+                    encoder.setDepthStencilState(batch.state.testsDepth ? shared.nearestDepth : shared.ignoredDepth)
+                }
+                if batch.state.isOrthographic != state?.isOrthographic {
+                    var uniforms = Self.uniforms(for: graphics, size: size, isOrthographic: batch.state.isOrthographic)
+                    encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
+                }
+                if batch.state.lightIndex != state?.lightIndex {
+                    var lights = graphics.lightSets[batch.state.lightIndex]
+                    encoder.setVertexBytes(&lights, length: MemoryLayout<HGraphics.LightSet>.stride, index: 2)
+                }
+                state = batch.state
             }
-            encoder.setRenderPipelineState(pipeline)
+            if batch.kind != kind {
+                encoder.setRenderPipelineState(pipeline)
+                kind = batch.kind
+            }
+
+            var (primitive, start, count) = (MTLPrimitiveType.triangleStrip, 0, 4)
+            let stride: Int
+            switch batch.kind {
+            case .rect:
+                stride = MemoryLayout<HGraphics.RectInstance>.stride
+            case .line:
+                stride = MemoryLayout<HGraphics.LineInstance>.stride
+            case .join:
+                stride = MemoryLayout<HGraphics.JoinInstance>.stride
+                (primitive, count) = (.triangle, 3)
+            case .mesh:
+                stride = MemoryLayout<HGraphics.MeshInstance>.stride
+                primitive = .triangle
+                if let geometry = batch.geometry {
+                    count = geometry.vertices.count
+                    encoder.setVertexBuffer(geometry.buffer, offset: 0, index: 3)
+                } else {
+                    (start, count) = (batch.vertexStart, batch.vertexCount)
+                    encoder.setVertexBuffer(frames[frameIndex][.looseVertices], offset: 0, index: 3)
+                }
+                encoder.setFragmentTexture(batch.texture?.metalTexture ?? blank.metalTexture, index: 0)
+            }
             encoder.setVertexBuffer(buffer, offset: batch.first * stride, index: 0)
-            encoder.drawPrimitives(
-                type: primitive, vertexStart: 0, vertexCount: vertices, instanceCount: batch.count
-            )
+            encoder.drawPrimitives(type: primitive, vertexStart: start, vertexCount: count, instanceCount: batch.count)
         }
 
         encoder.endEncoding()
@@ -130,34 +219,46 @@ final class HRenderer {
         return commands
     }
 
-    private func upload<Instance>(_ instances: [Instance], as kind: HGraphics.Batch.Kind) {
-        guard !instances.isEmpty else { return }
-        let length = instances.count * MemoryLayout<Instance>.stride
-        if (frames[frameIndex].buffers[kind]?.length ?? 0) < length {
+    /// Something to bind for shapes without a texture.
+    private let blank = HBitmap(width: 1, height: 1) { _, _ in .white }
+
+    private func upload<Element>(_ elements: [Element], as slot: Slot) {
+        guard !elements.isEmpty else { return }
+        let length = elements.count * MemoryLayout<Element>.stride
+        if (frames[frameIndex][slot]?.length ?? 0) < length {
             // Some headroom, so that a slowly growing sketch does not reallocate every frame.
-            frames[frameIndex].buffers[kind] = Self.shared.device.makeBuffer(length: length * 3 / 2)
+            frames[frameIndex][slot] = Self.shared.device.makeBuffer(length: length * 3 / 2)
         }
-        instances.withUnsafeBytes { bytes in
-            frames[frameIndex].buffers[kind]?.contents().copyMemory(from: bytes.baseAddress!, byteCount: length)
+        elements.withUnsafeBytes { bytes in
+            frames[frameIndex][slot]?.contents().copyMemory(from: bytes.baseAddress!, byteCount: length)
         }
     }
 
     /// Processing's default perspective, widened or heightened to fill the rest of the target.
-    private static func uniforms(for graphics: HGraphics, size: CGSize) -> Uniforms {
+    private static func uniforms(for graphics: HGraphics, size: CGSize, isOrthographic: Bool) -> Uniforms {
         let fit = StageFit(stage: CGSize(width: Double(graphics.width), height: Double(graphics.height)), view: size)
         let target = SIMD2(Float(size.width), Float(size.height))
         let scale = Float(fit.scale)
         let distance = graphics.cameraDistance
-        let near = distance / 10
         let far = distance * 10
 
+        // y points down
+        let x = 2 * scale / target.x
+        let y = -2 * scale / target.y
+        if isOrthographic {
+            return Uniforms(
+                projection: simd_float4x4(columns: ([x, 0, 0, 0], [0, y, 0, 0], [0, 0, -1 / far, 0], [0, 0, 0, 1])),
+                viewport: SIMD4(target.x, target.y, scale, 0)
+            )
+        }
+        let near = distance / 10
         let projection = simd_float4x4(columns: (
-            SIMD4(2 * distance * scale / target.x, 0, 0, 0),
-            SIMD4(0, -2 * distance * scale / target.y, 0, 0),  // y points down
+            SIMD4(distance * x, 0, 0, 0),
+            SIMD4(0, distance * y, 0, 0),
             SIMD4(0, 0, far / (near - far), -1),
             SIMD4(0, 0, near * far / (near - far), 0)
         ))
-        return Uniforms(projection: projection, viewport: SIMD4(target.x, target.y, scale, 0))
+        return Uniforms(projection: projection, viewport: SIMD4(target.x, target.y, scale, distance))
     }
 }
 

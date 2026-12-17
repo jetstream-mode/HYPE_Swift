@@ -5,12 +5,15 @@
 public protocol HLayout: Sequence, IteratorProtocol where Element == HVector {
     /// The index of the point that `next()` returns next.
     var currentIndex: Int { get set }
+}
 
+/// A layout that can also tell where any of its points is.
+public protocol HIndexedLayout: HLayout {
     /// The point with the given index, counting from 0.
     func point(at index: Int) -> HVector
 }
 
-extension HLayout {
+extension HIndexedLayout {
     public mutating func next() -> HVector? {
         defer { currentIndex += 1 }
         return point(at: currentIndex)

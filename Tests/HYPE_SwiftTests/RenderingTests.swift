@@ -16,7 +16,7 @@ struct RenderingTests {
 
         override var stageSize: CGSize? { stage }
         override func setup() { setups += 1 }
-        override func draw(in g: HGraphics) { body(g) }
+        override func draw() { body(g) }
     }
 
     /// Renders one frame and returns a function that reads a pixel as 0xRRGGBB.
@@ -115,7 +115,7 @@ struct RenderingTests {
             }(50, 50) & 0xFF
         }
         #expect(try center(rotation: 0, lit: true) == 255)
-        #expect(try center(rotation: 30, lit: true) == 238)  // 0.5 + 0.5 * cos 30°
+        #expect(try center(rotation: 30, lit: true) == 239)  // 128 + 128 * cos 30°
         #expect(try center(rotation: 30, lit: false) == 255)
     }
 
@@ -150,10 +150,128 @@ struct RenderingTests {
 
     @Test func setupRunsOnceBeforeTheFirstFrame() {
         let sketch = ClosureSketch { _ in }
-        let graphics = HGraphics()
-        for _ in 0..<3 { sketch.advance(in: graphics, viewSize: CGSize(width: 40, height: 30)) }
+        for _ in 0..<3 { sketch.advance(viewSize: CGSize(width: 40, height: 30)) }
         #expect(sketch.setups == 1)
         #expect(sketch.frameCount == 3)
         #expect(sketch.width == 40)
+    }
+
+    private func shape<Shape: HDrawable>(_ shape: Shape, fill: HColor = .red) -> Shape {
+        shape.fill = fill
+        shape.stroke = nil
+        shape.anchor = .center
+        shape.position = [50, 50, 0]
+        return shape
+    }
+
+    @Test func everyShapeDrawsItsCenter() throws {
+        let shapes: [HDrawable] = [
+            HEllipse(radius: 20), HPath.polygon(sides: 5), HSprite(size: 40), HSphere(radius: 20),
+            HIcosahedron(size: 40), HCylinder(), HImage(HBitmap(width: 4, height: 4) { _, _ in .white })
+        ]
+        for drawable in shapes {
+            let item = shape(drawable)
+            item.resize(to: 40)
+            let pixel = try render { item.draw(in: $0) }
+            #expect(pixel(50, 50) == 0xFF0000, "\(type(of: drawable))")
+            #expect(pixel(5, 5) == 0, "\(type(of: drawable))")
+        }
+    }
+
+    @Test func pathsKeepTheirHollows() throws {
+        // A U: the middle of its open side stays empty.
+        let path = HPath(.closed, vertices: [[0, 0], [0.3, 0], [0.3, 0.7], [0.7, 0.7], [0.7, 0], [1, 0], [1, 1], [0, 1]].map {
+            HPath.Vertex($0)
+        })
+        let item = shape(path)
+        item.resize(to: 80)
+        let pixel = try render { item.draw(in: $0) }
+        #expect(pixel(15, 50) == 0xFF0000)
+        #expect(pixel(50, 80) == 0xFF0000)
+        #expect(pixel(50, 30) == 0)
+    }
+
+    @Test func outlinesCoverTheirWholeWidthOfTheFill() throws {
+        let path = HPath.polygon(sides: 4, angle: 45)
+        path.vertices = [.init([0, 0]), .init([1, 0]), .init([1, 1]), .init([0, 1])]
+        let item = shape(path, fill: .blue)
+        item.stroke = HStroke(.red, width: 8)
+        item.resize(to: 60)
+        let pixel = try render { item.draw(in: $0) }
+        #expect(pixel(50, 17) == 0xFF0000)
+        #expect(pixel(50, 22) == 0xFF0000)
+        #expect(pixel(50, 26) == 0x0000FF)
+    }
+
+    @Test func textIsDrawn() throws {
+        let pixel = try render { $0.text("I", x: 50, y: 90, size: 100, isCentered: true, fill: .white) }
+        #expect(pixel(50, 50) == 0xFFFFFF)
+        #expect(pixel(10, 50) == 0)
+    }
+
+    @Test func drawingOrderIgnoresDepth() throws {
+        for (mode, expected) in [(HGraphics.DepthMode.nearest, 0xFF0000), (.drawingOrder, 0x0000FF), (.sorted, 0xFF0000)] {
+            let pixel = try render { g in
+                g.depthMode = mode
+                g.push()
+                g.translate([0, 0, 10])
+                g.rect(x: 20, y: 20, width: 60, height: 60, fill: .red, stroke: nil)
+                g.pop()
+                g.rect(x: 0, y: 0, width: 100, height: 100, fill: .blue, stroke: nil)
+            }
+            #expect(pixel(50, 50) == expected, "\(mode)")
+        }
+    }
+
+    private final class CanvasSketch: HSketch {
+        let canvas = HCanvas(width: 100, height: 100)
+        let rect = HRect(size: 20)
+
+        override func setup() {
+            rect.fill = .white
+            rect.stroke = nil
+            canvas.add(rect)
+        }
+
+        override func draw() {
+            rect.position.x = Float(frameCount - 1) * 30
+            canvas.draw(in: g)
+        }
+    }
+
+    @Test(arguments: [(true, Float(0)), (false, 0), (false, 0.2)]) func canvasRemembers(clears: Bool, fade: Float) throws {
+        let sketch = CanvasSketch()
+        sketch.canvas.clearsEachFrame = clears
+        sketch.canvas.fade = fade
+        let image = try #require(HRenderer.snapshot(of: sketch, size: CGSize(width: 100, height: 100), frames: 3))
+        let bytes = try #require(image.dataProvider?.data) as Data
+        func brightness(_ x: Int) -> Int { Int(bytes[10 * image.bytesPerRow + x * 4]) }
+        #expect(brightness(70) > 250)
+        if clears {
+            #expect(brightness(10) == 0)
+        } else if fade == 0 {
+            #expect(brightness(10) > 250)
+        } else {
+            #expect(brightness(10) > 0 && brightness(10) < brightness(40) && brightness(40) < 250)
+        }
+    }
+
+    @Test func screenshotsAreSaved() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let screenshot = HScreenshot(frames: 2...6, every: 2, folder: folder)
+        let sketch = ClosureSketch { $0.background(.red) }
+        let size = CGSize(width: 40, height: 40)
+        let renderer = HRenderer()
+        for _ in 0..<8 {
+            sketch.advance(viewSize: size)
+            screenshot.run(in: sketch)
+            let image = try #require(renderer.image(of: sketch.g, size: size))
+            sketch.g.captureHandlers.forEach { $0(image) }
+        }
+        for _ in 0..<50 where ((try? FileManager.default.contentsOfDirectory(atPath: folder.path).count) ?? 0) < 3 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 3)
     }
 }

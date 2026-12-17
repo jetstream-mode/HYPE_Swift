@@ -20,6 +20,16 @@ public struct HColor: Hashable, Sendable {
         self.init(red: gray, green: gray, blue: gray, alpha: alpha)
     }
 
+    /// Creates a color from its hue, saturation and brightness, each from 0 to 1. Hues go around, so 1 is red like 0.
+    public init(hue: Float, saturation: Float, brightness: Float, alpha: Float = 1) {
+        let sector = (hue - hue.rounded(.down)) * 6
+        func component(_ offset: Float) -> Float {
+            let k = (offset + sector).truncatingRemainder(dividingBy: 6)
+            return brightness * (1 - saturation * max(0, min(k, 4 - k, 1)))
+        }
+        self.init(red: component(5), green: component(3), blue: component(1), alpha: alpha)
+    }
+
     /// Creates a color from a `0xRRGGBB` value.
     public init(hex: UInt32, alpha: Float = 1) {
         self.init(
@@ -35,7 +45,31 @@ public struct HColor: Hashable, Sendable {
     public static let red = HColor(hex: 0xFF0000)
     public static let green = HColor(hex: 0x00FF00)
     public static let blue = HColor(hex: 0x0000FF)
+    public static let cyan = HColor(hex: 0x00FFFF)
+    public static let magenta = HColor(hex: 0xFF00FF)
+    public static let yellow = HColor(hex: 0xFFFF00)
+    public static let lightGray = HColor(hex: 0xC0C0C0)
+    public static let gray = HColor(hex: 0x808080)
+    public static let darkGray = HColor(hex: 0x404040)
     public static let clear = HColor(gray: 0, alpha: 0)
+
+    /// The same color with another alpha.
+    public func opacity(_ alpha: Float) -> HColor {
+        HColor(red: red, green: green, blue: blue, alpha: alpha)
+    }
+
+    var vector: SIMD4<Float> { [red, green, blue, alpha] }
+
+    init(vector: SIMD4<Float>) {
+        let v = vector.clamped(lowerBound: .zero, upperBound: SIMD4(repeating: 1))
+        self.init(red: v.x, green: v.y, blue: v.z, alpha: v.w)
+    }
+
+    /// The largest component, as in hue, saturation and brightness.
+    public var brightness: Float { max(red, green, blue) }
+
+    /// Halfway between the largest and the smallest component, as in hue, saturation and lightness.
+    public var lightness: Float { (max(red, green, blue) + min(red, green, blue)) / 2 }
 }
 
 extension HColor {

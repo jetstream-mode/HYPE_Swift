@@ -1,5 +1,5 @@
 /// Points on a grid, row by row and, with ``rows`` set, layer by layer.
-public struct HGridLayout: HLayout, Sendable {
+public struct HGridLayout: HIndexedLayout, Sendable {
     /// The number of columns. Anything below 1 counts as 1.
     public var columns: Int
     /// The number of rows in a layer. With `nil` the grid is flat and keeps
