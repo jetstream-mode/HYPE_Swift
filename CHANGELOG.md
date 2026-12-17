@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 (2026-12-17)
 
 First release: a port of [HYPE_processing](https://github.com/hype/hype_processing) 2.1.0 to Swift, for iOS and iPadOS 17 and later.
 

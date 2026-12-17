@@ -13,7 +13,7 @@ This is a port of HYPE 2.1.0, with all its classes that the examples use, and al
 
 ## Installation
 
-In Xcode, choose **File › Add Package Dependencies…** and enter:
+In Xcode, choose **File › Add Package Dependencies…**, enter the address below, and keep the rule **Up to Next Major Version** from 2.1.0:
 
 ```
 https://github.com/jetstream-mode/HYPE_Swift.git
@@ -23,7 +23,7 @@ Or add it to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/jetstream-mode/HYPE_Swift.git", branch: "main")
+    .package(url: "https://github.com/jetstream-mode/HYPE_Swift.git", from: "2.1.0")
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
