@@ -229,7 +229,7 @@ A few things work differently:
 | Layouts | `HCircleLayout`, `HGridLayout`, `HHexLayout`, `HPackingLayout`, `HPolarLayout`, `HShapeLayout`, `HSphereLayout` |
 | Colors | `HColorField`, `HColorPool`, `HColorTransform`, `HGroupColorPool`, `HPixelColorist` |
 | Drawables | `HBox`, `HCanvas`, `HCylinder`, `HEllipse`, `HGroup`, `HIcosahedron`, `HImage`, `HPath`, `HRect`, `HShape`, `HSphere`, `HSprite`, `HText` |
-| Other | `HScreenshot` |
+| Other | `HOffscreen`, `HScreenshot` |
 
 Not ported: `HDrawablePool`, `HFlowField` and `HMovable`, which no example uses.
 
