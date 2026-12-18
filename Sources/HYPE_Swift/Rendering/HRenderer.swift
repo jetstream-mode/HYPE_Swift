@@ -110,6 +110,17 @@ final class HRenderer {
     private var frames: [[Slot: any MTLBuffer]] = Array(repeating: [:], count: framesInFlight)
     private var frameIndex = 0
 
+    /// Takes one of the frame slots if one is free, without waiting for the GPU. Pass
+    /// `frameReserved: true` to the next `encode`, or give it back with ``releaseFrame()``.
+    func reserveFrame() -> Bool {
+        available.wait(timeout: .now()) == .success
+    }
+
+    /// Gives back a slot from ``reserveFrame()`` that went unused.
+    func releaseFrame() {
+        available.signal()
+    }
+
     /// Draws a recorded frame, with the stage centered in the target and scaled to fit.
     /// It covers what was in the target before.
     func render(
@@ -138,12 +149,32 @@ final class HRenderer {
         fade: Float,
         present drawable: (any MTLDrawable)? = nil
     ) -> (any MTLCommandBuffer)? {
-        let shared = Self.shared
-        guard graphics.width > 0, graphics.height > 0, size.width > 0, size.height > 0 else { return nil }
-        guard let commands = shared.queue.makeCommandBuffer(),
-              let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        guard let commands = Self.shared.queue.makeCommandBuffer(),
+              encode(graphics, on: pass, size: size, fade: fade, into: commands) else { return nil }
+        if let drawable { commands.present(drawable) }
+        commands.commit()
+        return commands
+    }
 
-        available.wait()
+    /// Encodes a recorded frame into someone else's command buffer, on top of what the pass
+    /// starts with, after making that more see-through by `fade`. Does not commit. False if
+    /// there was nothing to draw on.
+    func encode(
+        _ graphics: HGraphics,
+        on pass: MTLRenderPassDescriptor,
+        size: CGSize,
+        fade: Float,
+        into commands: any MTLCommandBuffer,
+        frameReserved: Bool = false
+    ) -> Bool {
+        let shared = Self.shared
+        guard graphics.width > 0, graphics.height > 0, size.width > 0, size.height > 0,
+              let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else {
+            if frameReserved { releaseFrame() }
+            return false
+        }
+
+        if !frameReserved { available.wait() }
         commands.addCompletedHandler { [available] _ in available.signal() }
         frameIndex = (frameIndex + 1) % Self.framesInFlight
 
@@ -214,9 +245,7 @@ final class HRenderer {
         }
 
         encoder.endEncoding()
-        if let drawable { commands.present(drawable) }
-        commands.commit()
-        return commands
+        return true
     }
 
     /// Something to bind for shapes without a texture.

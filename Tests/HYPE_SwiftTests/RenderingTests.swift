@@ -256,6 +256,51 @@ struct RenderingTests {
         }
     }
 
+    @Test func offscreenMatchesTheSnapshot() throws {
+        let size = CGSize(width: 100, height: 100)
+        let snapshot = try #require(HRenderer.snapshot(of: CanvasSketch(), size: size, frames: 3))
+
+        let offscreen = HOffscreen(sketch: CanvasSketch(), pixelSize: size)
+        let target = try #require(HRenderer.makeTexture(
+            HOffscreen.pixelFormat, width: 100, height: 100, samples: 1, usage: [.renderTarget, .shaderRead]
+        ))
+        for _ in 0..<3 {
+            let commands = try #require(HOffscreen.commandQueue.makeCommandBuffer())
+            #expect(offscreen.step(using: commands) { target })
+            commands.commit()
+            commands.waitUntilCompleted()
+        }
+        let image = try #require(HRenderer.image(from: target))
+        let expected = try #require(snapshot.dataProvider?.data) as Data
+        let actual = try #require(image.dataProvider?.data) as Data
+        #expect(actual == expected)
+    }
+
+    @Test func offscreenSkipsWhileTheGPUIsBusy() throws {
+        let offscreen = HOffscreen(sketch: CanvasSketch(), pixelSize: CGSize(width: 10, height: 10))
+        let target = try #require(HRenderer.makeTexture(
+            HOffscreen.pixelFormat, width: 10, height: 10, samples: 1, usage: [.renderTarget, .shaderRead]
+        ))
+        // Encoded but never committed, so these frames stay in flight.
+        let held = try #require(HOffscreen.commandQueue.makeCommandBuffer())
+        for _ in 0..<3 { #expect(offscreen.step(using: held) { target }) }
+        var asked = false
+        let next = try #require(HOffscreen.commandQueue.makeCommandBuffer())
+        #expect(!offscreen.step(using: next) { asked = true; return target })
+        #expect(!asked)
+        #expect(offscreen.sketch.frameCount == 3)
+        held.commit()
+        held.waitUntilCompleted()
+        // Completion handlers free the frames, and may run just after the wait returns.
+        var stepped = false
+        for _ in 0..<50 where !stepped {
+            stepped = offscreen.step(using: next) { target }
+            if !stepped { Thread.sleep(forTimeInterval: 0.01) }
+        }
+        #expect(stepped)
+        next.commit()
+    }
+
     @Test func screenshotsAreSaved() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

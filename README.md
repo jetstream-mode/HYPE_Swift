@@ -112,6 +112,26 @@ final class AttractorViewController: UIViewController {
 
 Set `hypeView.isPaused` to freeze the sketch, or `hypeView.sketch` to show another one.
 
+### Draw it offscreen
+
+To put a sketch somewhere other than a view, such as a texture on a RealityKit surface, step it with `HOffscreen`. Each step runs one frame and encodes its drawing into your command buffer, resolved into your texture:
+
+```swift
+import HYPE_Swift
+import Metal
+
+await HOffscreen.prepare()  // optional: builds the shaders off the main thread
+let size = CGSize(width: 1024, height: 1024)
+let offscreen = HOffscreen(sketch: AttractorSketch(), pixelSize: size)
+
+// once a frame, into a texture of HOffscreen.pixelFormat and that size, usable as a render target:
+let commands = HOffscreen.commandQueue.makeCommandBuffer()!
+offscreen.step(using: commands) { texture }
+commands.commit()
+```
+
+Make the texture on `HOffscreen.device`. Its colors come out premultiplied by their alpha. A step never waits for the GPU: while three earlier frames are still being drawn, it skips the frame, returns `false`, and doesn't ask for the texture.
+
 ## More with HAttractor
 
 **Push instead of pull**, or mix the two:
